@@ -20,5 +20,6 @@
         "/home/bpeeters/.local/share/nvim/**"
       ]
     }
-  }
+  },
+  "remote_control": false
 }

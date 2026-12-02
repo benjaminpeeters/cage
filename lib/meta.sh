@@ -24,6 +24,7 @@ Metadata Fields:
   start_time  ISO timestamp
   model       Model used
   tools       Allowed tools
+  remote_control  Remote Control connects at startup (true/false; from the profile)
   plugin_dirs --plugin-dir paths (only when given)
 
 Examples:

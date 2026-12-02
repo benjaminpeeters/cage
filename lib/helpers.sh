@@ -1582,14 +1582,15 @@ cage_require_transcript() {
 # callers should replace their user-typed reference with it, since relative
 # codes shift at midnight), _cage_resume_uuid (the session id to resume:
 # <uuid>, or the one the conversation moved to), _cage_profile, _cage_cwd,
-# _cage_model, _cage_effort, _cage_tools, _cage_sys_prompt, and the array
+# _cage_model, _cage_effort, _cage_tools, _cage_sys_prompt,
+# _cage_remote_control (true or false), and the array
 # _cage_plugin_dirs (each checked to still exist).
 # Usage: cage_load_resume_meta "$session" "$uuid" || return 1
 cage_load_resume_meta() {
     local session="$1" uuid="$2"
     _cage_meta_file=$(cage_get_session_file "$session" "meta.json")
     _cage_name="" _cage_profile="" _cage_cwd="" _cage_model=""
-    _cage_effort="" _cage_tools="" _cage_sys_prompt="" _cage_resume_uuid=""
+    _cage_effort="" _cage_tools="" _cage_sys_prompt="" _cage_resume_uuid="" _cage_remote_control=""
     local keep_until=""
     _cage_plugin_dirs=()
     if [ ! -f "$_cage_meta_file" ]; then
@@ -1605,12 +1606,16 @@ cage_load_resume_meta() {
         "_cage_tools=" + (.tools // "" | @sh) + " " +
         "_cage_sys_prompt=" + (.system_prompt // "" | @sh) + " " +
         "keep_until=" + (.keep_until // "" | @sh) + " " +
+        "_cage_remote_control=" + (if has("remote_control") then (.remote_control | if type == "boolean" then tostring else tojson end) else "false" end | @sh) + " " +
         "_cage_plugin_dirs=(" + (.plugin_dirs // [] | @sh) + ")"
     ' "$_cage_meta_file" 2>/dev/null)"
     if [ -z "$_cage_name" ] || [ -z "$_cage_cwd" ]; then
         echo -e "${RED}Error:${NC} metadata for session $session lacks name or cwd: $_cage_meta_file" >&2
         return 1
     fi
+    # A row written before remote_control existed has no key and resumes
+    # with Remote Control off, the default since then
+    cage_require_remote_control "$_cage_remote_control" "$_cage_meta_file" || return 1
     # --plugin-dir is per-invocation, so a resume re-passes the stored dirs;
     # resuming without a plugin the session was started with would silently
     # change its behavior
@@ -1694,10 +1699,29 @@ cage_validate_sandbox() {
     return 0
 }
 
-# Write a per-session settings file containing ONLY the sandbox block.
-# Produces exactly {"sandbox": <block>} so `claude --settings <file>` merges it.
-# Usage: cage_write_sandbox_settings "$settings_file" "$compact_sandbox_json"
-cage_write_sandbox_settings() {
-    local settings_file="$1" sandbox_json="$2"
-    jq -n --argjson sandbox "$sandbox_json" '{sandbox: $sandbox}' > "$settings_file"
+# Write the per-session settings file every launch passes to claude via
+# --settings: remoteControlAtStartup from the profile's remote_control, and
+# the profile's sandbox block when it declares one. --settings ranks above
+# the user settings, so remote_control false keeps Remote Control from
+# connecting at startup even when ~/.claude/settings.json sets
+# remoteControlAtStartup true (/remote-control still connects by hand).
+# Sandbox arrays merge with the global sandbox instead.
+# Usage: cage_write_session_settings "$settings_file" true|false "$compact_sandbox_json_or_empty" || return 1
+cage_write_session_settings() {
+    local settings_file="$1" remote_control="$2" sandbox_json="$3"
+    cage_require_remote_control "$remote_control" "the session settings" || return 1
+    jq -n --argjson rc "$remote_control" --argjson sandbox "${sandbox_json:-null}" \
+        '{remoteControlAtStartup: $rc} + (if $sandbox != null then {sandbox: $sandbox} else {} end)' \
+        > "$settings_file" || {
+        echo -e "${RED}Error:${NC} cannot write session settings: $settings_file" >&2
+        return 1
+    }
+}
+
+# Refuse a remote_control value that is not exactly true or false
+# Usage: cage_require_remote_control "$value" "where it came from" || return 1
+cage_require_remote_control() {
+    [ "$1" = true ] || [ "$1" = false ] && return 0
+    echo -e "${RED}Error:${NC} remote_control in $2 must be true or false (got '$1')" >&2
+    return 1
 }

@@ -216,7 +216,7 @@ Examples:
 EOF
 }
 
-# Load a profile by name, sets: PROF_DESCRIPTION, PROF_MODEL, PROF_EFFORT, PROF_TOOLS, PROF_OUTPUT, PROF_CWD, PROF_SYSTEM_PROMPT, PROF_SANDBOX, PROF_HAS_SANDBOX
+# Load a profile by name, sets: PROF_DESCRIPTION, PROF_MODEL, PROF_EFFORT, PROF_TOOLS, PROF_OUTPUT, PROF_CWD, PROF_SYSTEM_PROMPT, PROF_REMOTE_CONTROL, PROF_SANDBOX, PROF_HAS_SANDBOX
 cage_load_profile() {
     local name="$1"
     local profile_file="$CAGE_PROFILES_DIR/${name}.json"
@@ -238,7 +238,8 @@ cage_load_profile() {
         "PROF_TOOLS=" + (.tools // "" | @sh) + " " +
         "PROF_OUTPUT=" + (.output // "json" | @sh) + " " +
         "PROF_CWD=" + (.cwd // "." | @sh) + " " +
-        "PROF_SYSTEM_PROMPT=" + (.system_prompt // "" | @sh)
+        "PROF_SYSTEM_PROMPT=" + (.system_prompt // "" | @sh) + " " +
+        "PROF_REMOTE_CONTROL=" + (if has("remote_control") then (.remote_control | if type == "boolean" then tostring else tojson end) else "" end | @sh)
     ' "$profile_file") || {
         echo -e "${RED}Error:${NC} malformed profile JSON: $profile_file" >&2
         return 1
@@ -250,6 +251,14 @@ cage_load_profile() {
         echo -e "${RED}Error:${NC} profile '$name' declares no tools: $profile_file" >&2
         return 1
     fi
+    # Remote Control at startup: required, so whether a profile's sessions
+    # reach claude.ai is written in the profile, never inherited from
+    # ~/.claude/settings.json
+    if [ -z "$PROF_REMOTE_CONTROL" ]; then
+        echo -e "${RED}Error:${NC} profile '$name' must set \"remote_control\": true or false ($profile_file)" >&2
+        return 1
+    fi
+    cage_require_remote_control "$PROF_REMOTE_CONTROL" "profile '$name' ($profile_file)" || return 1
 
     # Optional sandbox block (compact JSON). "// empty" yields "" for a missing key
     # or an explicit null. When present, validate at load time and fail loud.
@@ -293,8 +302,9 @@ _cage_profile_save() {
         --arg output "$PROF_OUTPUT" \
         --arg cwd "$PROF_CWD" \
         --arg system_prompt "$PROF_SYSTEM_PROMPT" \
+        --argjson remote_control "$PROF_REMOTE_CONTROL" \
         --argjson sandbox "${PROF_SANDBOX:-null}" \
-        '{description: $description, model: $model, effort: $effort, tools: $tools, output: $output, cwd: $cwd, system_prompt: $system_prompt}
+        '{description: $description, model: $model, effort: $effort, tools: $tools, output: $output, cwd: $cwd, system_prompt: $system_prompt, remote_control: $remote_control}
          + (if $sandbox != null then {sandbox: $sandbox} else {} end)' \
         > "$profile_file"
 }
@@ -333,6 +343,7 @@ _cage_profile_edit_interactive() {
             "Tools:          $PROF_TOOLS" \
             "CWD:            $PROF_CWD" \
             "System prompt:  ${PROF_SYSTEM_PROMPT:-(none)}" \
+            "Remote control: $PROF_REMOTE_CONTROL" \
             "Sandbox:        ${sandbox_summary}" \
             "Unsandboxed:    ${unsandboxed_summary}" \
             "Save and exit" \
@@ -391,6 +402,11 @@ _cage_profile_edit_interactive() {
                         gum input --placeholder "Press Enter to continue" >/dev/null 2>&1
                     fi
                 fi
+                ;;
+            "Remote control:"*)
+                local new_rc
+                new_rc=$(gum choose --header "Connect Remote Control (/remote-control) when a session starts?" "false" "true")
+                [ $? -eq 0 ] && [ -n "$new_rc" ] && PROF_REMOTE_CONTROL="$new_rc"
                 ;;
             "Unsandboxed:"*)
                 # Per-command sandbox escape. The flag lives inside the sandbox
@@ -467,6 +483,7 @@ cage_profile() {
             echo -e "  ${DIM}Output:${NC}        $PROF_OUTPUT"
             echo -e "  ${DIM}CWD:${NC}           $PROF_CWD"
             echo -e "  ${DIM}Tools:${NC}         $PROF_TOOLS"
+            echo -e "  ${DIM}Remote ctrl:${NC}   $PROF_REMOTE_CONTROL ${DIM}(connect at session start)${NC}"
             [ "$PROF_HAS_SANDBOX" = true ] && echo -e "  ${DIM}Sandbox:${NC}       ${PROF_SANDBOX}"
             [ "$(_cage_sandbox_unsandboxed "$PROF_SANDBOX")" = "true" ] && \
                 echo -e "  ${DIM}Unsandboxed:${NC}   ${YELLOW}true${NC} ${DIM}(per-command escape via dangerouslyDisableSandbox)${NC}"

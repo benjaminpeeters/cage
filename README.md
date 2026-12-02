@@ -174,7 +174,7 @@ cage profile delete custom                    # Delete profile
 
 ## Profiles
 
-Profiles are JSON files in `profiles/` defining model, effort, tools, output format, working directory, system prompt, and an optional `sandbox` block.
+Profiles are JSON files in `profiles/` defining model, effort, tools, output format, working directory, system prompt, `remote_control` (required, `true` or `false`), and an optional `sandbox` block.
 
 | Profile | Model | Tools | Output | CWD | Purpose |
 |---------|-------|-------|--------|-----|---------|
@@ -193,6 +193,10 @@ CWD `.` means the caller's working directory. `/tmp/cage` is an isolated directo
 
 A profile's `system_prompt` applies in both interactive and background sessions: it is passed to `claude` via `--append-system-prompt` (additive — Claude's defaults and CLAUDE.md still load). Because the flag is per-invocation, `cage resume` re-applies the stored prompt automatically.
 
+### Remote Control
+
+cage sessions do not connect to Remote Control at startup, whatever `remoteControlAtStartup` says in `~/.claude/settings.json`: every profile sets `"remote_control": false`. Set it to `true` (or toggle `Remote control:` in `cage profile edit`) for a profile whose sessions should connect when they start. cage writes the value as `remoteControlAtStartup` into the session's `cage_N.settings.json`, passed with `claude --settings`, which outranks the user settings. With `false`, `/remote-control` inside the session still connects by hand. The choice is stored in the session meta, so `cage resume` and forks keep it; sessions started before this option resume with it off.
+
 ### Per-profile sandbox
 
 A profile may declare an optional `sandbox` block to widen its own bubblewrap sandbox, scoped to that profile's sessions only (it never edits global settings or affects other profiles):
@@ -205,7 +209,7 @@ A profile may declare an optional `sandbox` block to widen its own bubblewrap sa
 }
 ```
 
-Filesystem entries must be absolute paths; domains must be non-empty. When present, cage writes a per-session `cage_N.settings.json` containing exactly that block and launches with `claude --settings <file>` (sandbox arrays merge across scopes). Profiles without a `sandbox` block launch unchanged.
+Filesystem entries must be absolute paths; domains must be non-empty. When present, cage adds the block to the per-session `cage_N.settings.json` it passes with `claude --settings <file>` (sandbox arrays merge across scopes).
 
 The optional `allowUnsandboxedCommands` boolean is a per-command escape hatch: with it `true`, the session's agent can run individual Bash commands outside the jail via the tool's `dangerouslyDisableSandbox` parameter, while the sandbox otherwise stays on. Unlike the filesystem/network arrays (which only ever *widen* by union), this scalar *overrides* the global setting for that session. Toggle it per profile via `cage profile edit` (the `Unsandboxed:` option) rather than hand-editing JSON.
 

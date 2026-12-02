@@ -164,17 +164,18 @@ cage_new() {
     local pid_file="${log_dir}/cage_${session_num}.pid"
     local meta_file="${log_dir}/cage_${session_num}.meta.json"
     local status_file="${log_dir}/cage_${session_num}.status"
-    local settings_file=""
+    local settings_file="${log_dir}/cage_${session_num}.settings.json"
 
     # Set default result file if not specified
     [ -z "$result_file" ] && result_file="${log_dir}/cage_${session_num}.result.json"
 
-    # Generate a per-session sandbox settings file when the profile declares one.
-    # Only this session sees it (passed via --settings); global settings stay untouched.
-    if [ "$PROF_HAS_SANDBOX" = true ]; then
-        settings_file="${log_dir}/cage_${session_num}.settings.json"
-        cage_write_sandbox_settings "$settings_file" "$PROF_SANDBOX"
-    fi
+    # Per-session settings (Remote Control at startup, and the profile's
+    # sandbox block if any). Only this session sees it (passed via
+    # --settings); global settings stay untouched.
+    cage_write_session_settings "$settings_file" "$PROF_REMOTE_CONTROL" "$PROF_SANDBOX" || {
+        rm -f "$meta_file"
+        return 1
+    }
 
     # Store metadata as JSON before running (sandbox and plugin_dirs keys
     # omitted when absent)
@@ -191,7 +192,8 @@ cage_new() {
         --arg cwd "$work_dir" \
         --arg system_prompt "$sys_prompt" \
         --argjson sandbox "${PROF_SANDBOX:-null}" \
-        '{uuid: $uuid, name: $name, profile: $profile, task: $task, start_time: $start_time, model: $model, effort: $effort, tools: $tools, output: $output, cwd: $cwd, system_prompt: $system_prompt}
+        --argjson remote_control "$PROF_REMOTE_CONTROL" \
+        '{uuid: $uuid, name: $name, profile: $profile, task: $task, start_time: $start_time, model: $model, effort: $effort, tools: $tools, output: $output, cwd: $cwd, system_prompt: $system_prompt, remote_control: $remote_control}
          + (if $sandbox != null then {sandbox: $sandbox} else {} end)
          + (if ($ARGS.positional | length) > 0 then {plugin_dirs: $ARGS.positional} else {} end)' \
         --args "${plugin_dirs[@]}" \
@@ -204,9 +206,7 @@ cage_new() {
     # Mode 1: Interactive (default)
     if [ "$print_mode" = false ]; then
         cage_print_session_header "$session_name ($session_id)" "$profile" "$model" "$work_dir"
-        # Empty arrays → zero args, so a sandbox-less / prompt-less profile launches byte-identically.
-        local settings_args=()
-        [ "$PROF_HAS_SANDBOX" = true ] && settings_args=(--settings "$settings_file")
+        # Empty array → zero args, so a prompt-less profile launches byte-identically.
         # Apply the profile's system prompt to the interactive session too. --append-system-prompt
         # is additive (keeps Claude's defaults + CLAUDE.md) and applies for the whole session.
         local sysprompt_args=()
@@ -226,7 +226,7 @@ cage_new() {
         # claude would inherit the ignore.
         _cage_hup=false
         trap '_cage_hup=true' HUP
-        (cd "$work_dir" && claude --session-id "$uuid" --name "$session_name" --model "$model" --effort "$effort" --allowedTools "$tools" "${settings_args[@]}" "${sysprompt_args[@]}" "${plugin_args[@]}" "${task_args[@]}")
+        (cd "$work_dir" && claude --session-id "$uuid" --name "$session_name" --model "$model" --effort "$effort" --allowedTools "$tools" --settings "$settings_file" "${sysprompt_args[@]}" "${plugin_args[@]}" "${task_args[@]}")
         local _exit_code=$?
         # Shell colors for the close menu; the pid file and the traps stay
         # until it is done (see cage_interactive_start)
@@ -320,10 +320,8 @@ SYS_PROMPT="${15}"
 shift 15
 PLUGIN_ARGS=("$@")
 
-# Per-session sandbox settings. Empty when the profile declares no sandbox block,
-# so the claude command below is byte-identical to a non-sandbox launch.
-SETTINGS_ARGS=()
-[ -n "$SETTINGS_FILE" ] && SETTINGS_ARGS=(--settings "$SETTINGS_FILE")
+# Per-session settings (Remote Control at startup, sandbox block if any)
+SETTINGS_ARGS=(--settings "$SETTINGS_FILE")
 # Profile system prompt, applied additively (same as the interactive path).
 APPEND_ARGS=()
 [ -n "$SYS_PROMPT" ] && APPEND_ARGS=(--append-system-prompt "$SYS_PROMPT")

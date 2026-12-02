@@ -372,16 +372,13 @@ cage_resume() {
         [ "$named" = true ] && display="$current_name ($session_name)"
         cage_print_session_header "$display" "$profile" "$orig_model" "$orig_cwd"
 
-        # Re-apply the original session's sandbox (stored in meta) for this resume.
-        # Empty array → zero args, so a sandbox-less session resumes byte-identically.
-        local orig_sandbox="" settings_file="" settings_args=()
+        # Re-apply the session's Remote Control choice and sandbox (stored in
+        # meta) for this resume
+        local orig_sandbox="" settings_file
         [ -f "$meta_file" ] && orig_sandbox=$(jq -c '.sandbox // empty' "$meta_file")
-        if [ -n "$orig_sandbox" ]; then
-            cage_validate_sandbox "$orig_sandbox" "$session" || return 1
-            settings_file=$(cage_get_session_file "$session" "settings.json")
-            cage_write_sandbox_settings "$settings_file" "$orig_sandbox"
-            settings_args=(--settings "$settings_file")
-        fi
+        [ -n "$orig_sandbox" ] && { cage_validate_sandbox "$orig_sandbox" "$session" || return 1; }
+        settings_file=$(cage_get_session_file "$session" "settings.json")
+        cage_write_session_settings "$settings_file" "$_cage_remote_control" "$orig_sandbox" || return 1
 
         # Re-apply the profile's system prompt (read from meta above). --append-system-prompt
         # is per-invocation, so a resume must re-pass it to keep the standing instructions.
@@ -402,7 +399,7 @@ cage_resume() {
         # new.sh). Never `trap '' HUP`: claude would inherit the ignore.
         _cage_hup=false
         trap '_cage_hup=true' HUP
-        (cd "$orig_cwd" && claude --resume "$uuid" ${orig_model:+--model "$orig_model"} ${orig_effort:+--effort "$orig_effort"} ${orig_tools:+--allowedTools "$orig_tools"} "${settings_args[@]}" "${sysprompt_args[@]}" "${plugin_args[@]}")
+        (cd "$orig_cwd" && claude --resume "$uuid" ${orig_model:+--model "$orig_model"} ${orig_effort:+--effort "$orig_effort"} ${orig_tools:+--allowedTools "$orig_tools"} --settings "$settings_file" "${sysprompt_args[@]}" "${plugin_args[@]}")
         local _exit_code=$?
         # Shell colors for the close menu; the pid file and the traps stay
         # until it is done (see cage_interactive_start)
@@ -483,16 +480,19 @@ cage_resume() {
     local result_file=$(cage_get_session_file "$job_session" "result.json")
     local status_file=$(cage_get_session_file "$job_session" "status")
 
-    # Generate the per-session sandbox settings file for the run.
-    local settings_file="" settings_flag=""
-    if [ -n "$orig_sandbox" ]; then
-        settings_file=$(cage_get_session_file "$job_session" "settings.json")
-        cage_write_sandbox_settings "$settings_file" "$orig_sandbox"
-        # The wrapper heredoc below is unquoted and interpolates this verbatim; the
-        # settings path is under CAGE_STORAGE (no spaces) — the same invariant that
-        # $claude_session_flags and $output_flags already rely on for word-splitting.
-        settings_flag="--settings $settings_file"
-    fi
+    # Generate the per-session settings file for the run (Remote Control
+    # choice and sandbox, both carried from the parent's meta). A fork whose
+    # row cannot be completed leaves no placeholder behind.
+    local settings_file settings_flag
+    settings_file=$(cage_get_session_file "$job_session" "settings.json")
+    cage_write_session_settings "$settings_file" "$_cage_remote_control" "$orig_sandbox" || {
+        [ "$fork_mode" = true ] && cage_remove_session_files "$(cage_get_session_file "$job_session" "meta.json")"
+        return 1
+    }
+    # The wrapper heredoc below is unquoted and interpolates this verbatim; the
+    # settings path is under CAGE_STORAGE (no spaces) — the same invariant that
+    # $claude_session_flags and $output_flags already rely on for word-splitting.
+    settings_flag="--settings $settings_file"
 
     # Re-apply the profile's system prompt to the -p run. --append-system-prompt is
     # per-invocation and is NOT stored in the resumed transcript, so it must be re-passed
@@ -534,7 +534,8 @@ cage_resume() {
             --arg parent_uuid "$uuid" \
             --arg system_prompt "$orig_sys_prompt" \
             --argjson sandbox "${orig_sandbox:-null}" \
-            '{uuid: $uuid, name: $name, profile: $profile, task: $task, start_time: $start_time, model: $model, effort: $effort, tools: $tools, cwd: $cwd, parent_session: $parent_session, parent_uuid: $parent_uuid, system_prompt: $system_prompt}
+            --argjson remote_control "$_cage_remote_control" \
+            '{uuid: $uuid, name: $name, profile: $profile, task: $task, start_time: $start_time, model: $model, effort: $effort, tools: $tools, cwd: $cwd, parent_session: $parent_session, parent_uuid: $parent_uuid, system_prompt: $system_prompt, remote_control: $remote_control}
              + (if $sandbox != null then {sandbox: $sandbox} else {} end)
              + (if ($ARGS.positional | length) > 0 then {plugin_dirs: $ARGS.positional} else {} end)' \
             --args "${orig_plugin_dirs[@]}" \
