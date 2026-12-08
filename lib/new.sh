@@ -208,7 +208,7 @@ cage_new() {
         cage_print_session_header "$session_name ($session_id)" "$profile" "$model" "$work_dir"
         # Empty array → zero args, so a prompt-less profile launches byte-identically.
         # Apply the profile's system prompt to the interactive session too. --append-system-prompt
-        # is additive (keeps Claude's defaults + CLAUDE.md) and applies for the whole session.
+        # is additive (keeps Claude's defaults + the project's AGENTS.md/CLAUDE.md) and applies for the whole session.
         local sysprompt_args=()
         [ -n "$sys_prompt" ] && sysprompt_args=(--append-system-prompt "$sys_prompt")
         # --allowedTools is variadic (<tools...>): without the `--` it swallows

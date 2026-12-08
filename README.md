@@ -191,7 +191,7 @@ Every profile currently pins `claude-opus-5-5[1m]` at effort `high`.
 
 CWD `.` means the caller's working directory. `/tmp/cage` is an isolated directory.
 
-A profile's `system_prompt` applies in both interactive and background sessions: it is passed to `claude` via `--append-system-prompt` (additive — Claude's defaults and CLAUDE.md still load). Because the flag is per-invocation, `cage resume` re-applies the stored prompt automatically.
+A profile's `system_prompt` applies in both interactive and background sessions: it is passed to `claude` via `--append-system-prompt` (additive — Claude's defaults and the project's AGENTS.md or CLAUDE.md still load). Because the flag is per-invocation, `cage resume` re-applies the stored prompt automatically.
 
 ### Remote Control
 
